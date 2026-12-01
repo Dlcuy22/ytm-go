@@ -30,9 +30,10 @@ type ClientContext struct {
 	OsName        string `json:"osName,omitempty"`
 	OsVersion     string `json:"osVersion,omitempty"`
 	DeviceMake    string `json:"deviceMake,omitempty"`
-	DeviceModel   string `json:"deviceModel,omitempty"`
-	AcceptHeader  string `json:"acceptHeader,omitempty"`
-	VisitorData   string `json:"visitorData,omitempty"`
+	DeviceModel       string `json:"deviceModel,omitempty"`
+	AcceptHeader      string `json:"acceptHeader,omitempty"`
+	VisitorData       string `json:"visitorData,omitempty"`
+	AndroidSDKVersion int    `json:"androidSdkVersion,omitempty"`
 
 	// ClientID is the numeric X-YouTube-Client-Name value that pairs with
 	// ClientName. It is not part of the request body, so it carries no JSON
@@ -70,12 +71,14 @@ GetContextAndroid generates the Android YouTube app client context.
 */
 func GetContextAndroid(hl string) ClientContext {
 	return ClientContext{
-		HL:            hl,
-		Platform:      "MOBILE",
-		ClientName:    "ANDROID",
-		ClientVersion: "20.10.38",
-		UserAgent:     "com.google.android.youtube/20.10.38 (Linux; U; Android 11) gzip",
-		AcceptHeader:  "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+		HL:                hl,
+		Platform:          "MOBILE",
+		ClientName:        "ANDROID",
+		ClientVersion:     "20.10.38",
+		ClientID:          "3",
+		AndroidSDKVersion: 34,
+		UserAgent:         "com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip",
+		AcceptHeader:      "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
 	}
 }
 
@@ -110,12 +113,14 @@ GetContextAndroidMusic generates the Android YouTube Music app client context.
 */
 func GetContextAndroidMusic(hl string) ClientContext {
 	return ClientContext{
-		HL:            hl,
-		Platform:      "MOBILE",
-		ClientName:    "ANDROID_MUSIC",
-		ClientVersion: "5.28.1",
-		UserAgent:     "com.google.android.apps.youtube.music/5.28.1 (Linux; U; Android 11) gzip",
-		AcceptHeader:  "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+		HL:                hl,
+		Platform:          "MOBILE",
+		ClientName:        "ANDROID_MUSIC",
+		ClientVersion:     "7.29.52",
+		ClientID:          "21",
+		AndroidSDKVersion: 34,
+		UserAgent:         "com.google.android.apps.youtube.music/7.29.52 (Linux; U; Android 14) gzip",
+		AcceptHeader:      "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
 	}
 }
 
@@ -150,12 +155,13 @@ func GetContextIOS(hl string) ClientContext {
 	return ClientContext{
 		HL:            hl,
 		ClientName:    "IOS",
-		ClientVersion: "19.29.1",
+		ClientVersion: "20.10.4",
+		ClientID:      "5",
 		DeviceMake:    "Apple",
 		DeviceModel:   "iPhone16,2",
 		OsName:        "iPhone",
-		OsVersion:     "17.5.1.21F90",
-		UserAgent:     "com.google.ios.youtube/19.29.1 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X;)",
+		OsVersion:     "18.3.2.22D82",
+		UserAgent:     "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
 		AcceptHeader:  "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
 	}
 }

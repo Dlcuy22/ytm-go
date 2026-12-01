@@ -358,15 +358,39 @@ func (c *Client) GetStreamWithOptions(ctx context.Context, songID string, opts S
 	// answers CONTENT_CHECK_REQUIRED for every track that carries one, so a
 	// track that plays fine in a browser is refused here for no reason a
 	// listener can act on. Sending them is what the web client does.
-	err := c.doInnerTube(ctx, "player", clientCtx, map[string]any{
+	payload := map[string]any{
 		"videoId":        songID,
 		"contentCheckOk": true,
 		"racyCheckOk":    true,
-	}, false, &resp)
+	}
+	err := c.doInnerTube(ctx, "player", clientCtx, payload, false, &resp)
 	if err != nil {
 		return nil, err
 	}
 
+	if resp.PlayabilityStatus.Status == "LOGIN_REQUIRED" && opts.ClientName == "" {
+		fallbacks := []ClientContext{
+			GetContextIOS(c.hl),
+			GetContextAndroid(c.hl),
+		}
+		for _, fbCtx := range fallbacks {
+			var fbResp playerResponse
+			if fbErr := c.doInnerTube(ctx, "player", fbCtx, payload, false, &fbResp); fbErr != nil {
+				continue
+			}
+			if fbResp.PlayabilityStatus.Status != "OK" {
+				continue
+			}
+			if out, parseErr := parsePlayerResponse(songID, &fbResp, opts); parseErr == nil {
+				return out, nil
+			}
+		}
+	}
+
+	return parsePlayerResponse(songID, &resp, opts)
+}
+
+func parsePlayerResponse(songID string, resp *playerResponse, opts StreamOptions) (*Streams, error) {
 	status := resp.PlayabilityStatus.Status
 	if status != "OK" {
 		// UNPLAYABLE and LOGIN_REQUIRED are the two ways a track is refused.

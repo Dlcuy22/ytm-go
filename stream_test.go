@@ -23,6 +23,9 @@ package ytm
 import (
 	"context"
 	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"testing"
 	"time"
@@ -456,5 +459,51 @@ func TestGetStreamLive(t *testing.T) {
 	}
 	if streams.HLSManifestURL == "" {
 		t.Log("note: endpoint returned no HLS manifest for this track")
+	}
+}
+
+func TestGetStreamFallbackOnLoginRequired(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		var req struct {
+			Context struct {
+				Client struct {
+					ClientName string `json:"clientName"`
+				} `json:"client"`
+			} `json:"context"`
+		}
+		_ = json.Unmarshal(body, &req)
+		w.Header().Set("Content-Type", "application/json")
+		if req.Context.Client.ClientName == "VISIONOS" {
+			_, _ = w.Write([]byte(`{
+				"playabilityStatus": {"status": "LOGIN_REQUIRED", "reason": "Sign in to confirm that you're not a bot"},
+				"responseContext": {"serviceTrackingParams": [{"service": "GFEEDBACK", "params": [{"key": "logged_in", "value": "0"}]}]}
+			}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{
+			"playabilityStatus": {"status": "OK"},
+			"videoDetails": {"videoId": "ZSRzCbpIxZo", "title": "Song", "author": "Artist", "lengthSeconds": "120"},
+			"streamingData": {
+				"adaptiveFormats": [
+					{"itag": 251, "url": "https://example.com/audio.webm", "mimeType": "audio/webm; codecs=\"opus\"", "bitrate": 128000}
+				]
+			}
+		}`))
+	}))
+	defer srv.Close()
+
+	client := NewClient()
+	client.apiURL = srv.URL + "/"
+	client.nonMusicURL = srv.URL + "/"
+	client.SetVisitorID("vis-test")
+
+	streams, err := client.GetStream(context.Background(), "ZSRzCbpIxZo")
+	if err != nil {
+		t.Fatalf("GetStream failed: %v", err)
+	}
+	best, ok := streams.Best()
+	if !ok || best.URL != "https://example.com/audio.webm" {
+		t.Fatalf("best = %+v (ok=%v), want fallback audio URL", best, ok)
 	}
 }

@@ -151,6 +151,15 @@ doInnerTube sends a JSON POST request containing the merged client context.
     returns:
           error: error if request or unmarshal failed
 */
+func usesNonMusicHost(clientName string) bool {
+	switch clientName {
+	case "WEB", "ANDROID", "IOS":
+		return true
+	default:
+		return false
+	}
+}
+
 func (c *Client) doInnerTube(ctx context.Context, path string, clientCtx ClientContext, extra map[string]any, authed bool, respBody any) error {
 	if authed && c.auth == nil {
 		return ErrLoginRequired
@@ -179,7 +188,7 @@ func (c *Client) doInnerTube(ctx context.Context, path string, clientCtx ClientC
 	}
 
 	apiURL := c.apiURL
-	if clientCtx.ClientName == "WEB" {
+	if usesNonMusicHost(clientCtx.ClientName) {
 		apiURL = c.nonMusicURL
 	}
 
@@ -246,9 +255,12 @@ func (c *Client) doInnerTube(ctx context.Context, path string, clientCtx ClientC
 	}
 
 	// The viewer state is only in the body, so it is recorded here, while the raw
-	// bytes are still available.
+	// bytes are still available. Unauthenticated calls on a signed-in client
+	// must not overwrite lastAuthState with signed-out markers.
 	if state := classifyAuthState(bodyBytes); state != authStateUnknown {
-		c.lastAuthState = state
+		if authed || c.auth == nil {
+			c.lastAuthState = state
+		}
 		if obs, ok := respBody.(authObserver); ok {
 			obs.setAuthState(state)
 		}
@@ -332,7 +344,7 @@ func (c *Client) setHeaders(req *http.Request, clientCtx ClientContext, authed b
 	}
 
 	origin := "https://music.youtube.com"
-	if clientCtx.ClientName == "WEB" {
+	if usesNonMusicHost(clientCtx.ClientName) {
 		origin = "https://www.youtube.com"
 	}
 	req.Header.Set("Origin", origin)
