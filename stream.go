@@ -307,6 +307,19 @@ func parseFlexibleInt(data []byte) (int64, error) {
 	return strconv.ParseInt(s, 10, 64)
 }
 
+// StreamSolver resolves active player metadata and JavaScript URL challenges
+// (n-parameter and signatureCipher) needed by authenticated web playback.
+// Implementations live outside this package so ytm-go stays free of JS
+// engine dependencies.
+type StreamSolver interface {
+	// PlayerMeta returns the active base.js player URL and its
+	// signatureTimestamp (sts) integer.
+	PlayerMeta(ctx context.Context) (playerURL string, sts int, err error)
+	// Solve transforms n-challenge and signatureCipher values for playerURL.
+	// Missing challenge slices may be nil or empty.
+	Solve(ctx context.Context, playerURL string, n []string, sig []string) (nSolved map[string]string, sigSolved map[string]string, err error)
+}
+
 /*
 GetStream resolves the playable audio stream for a song ID using the default
 preference: the highest-bitrate Opus format in WebM.
@@ -345,27 +358,38 @@ func (c *Client) GetStreamWithOptions(ctx context.Context, songID string, opts S
 	}
 
 	clientCtx := GetContextVisionOS(c.hl)
+	authed := false
+	var playerURL string
+	var sts int
 	if opts.ClientName != "" {
-		clientCtx.ClientName = opts.ClientName
-		clientCtx.ClientID = ""
+		if opts.ClientName == "WEB_REMIX" {
+			clientCtx = GetContextWebRemix(c.hl)
+			clientCtx.ClientID = "67"
+			authed = c.auth != nil
+			if c.streamSolver != nil {
+				var metaErr error
+				playerURL, sts, metaErr = c.streamSolver.PlayerMeta(ctx)
+				if metaErr != nil {
+					return nil, metaErr
+				}
+			}
+		} else {
+			clientCtx.ClientName = opts.ClientName
+			clientCtx.ClientID = ""
+		}
 	}
 
+	payload := buildPlayerPayload(songID, sts)
 	var resp playerResponse
-	// authed=false is deliberate: VISIONOS is a playback-only profile that does
-	// not accept a login, and sending the cookie would not help.
-	// contentCheckOk and racyCheckOk are the acknowledgement a browser sends
-	// when the viewer accepts a content advisory. Without them the endpoint
-	// answers CONTENT_CHECK_REQUIRED for every track that carries one, so a
-	// track that plays fine in a browser is refused here for no reason a
-	// listener can act on. Sending them is what the web client does.
-	payload := map[string]any{
-		"videoId":        songID,
-		"contentCheckOk": true,
-		"racyCheckOk":    true,
-	}
-	err := c.doInnerTube(ctx, "player", clientCtx, payload, false, &resp)
+	err := c.doInnerTube(ctx, "player", clientCtx, payload, authed, &resp)
 	if err != nil {
 		return nil, err
+	}
+
+	if opts.ClientName == "WEB_REMIX" && resp.PlayabilityStatus.Status == "OK" && c.streamSolver != nil {
+		if solveErr := resolveResponseChallenges(ctx, c.streamSolver, playerURL, &resp); solveErr != nil {
+			return nil, solveErr
+		}
 	}
 
 	if resp.PlayabilityStatus.Status == "LOGIN_REQUIRED" && opts.ClientName == "" {
@@ -385,9 +409,161 @@ func (c *Client) GetStreamWithOptions(ctx context.Context, songID string, opts S
 				return out, nil
 			}
 		}
+
+		if c.auth != nil && c.streamSolver != nil {
+			return c.getStreamAuthedWebRemix(ctx, songID, opts)
+		}
 	}
 
 	return parsePlayerResponse(songID, &resp, opts)
+}
+
+func buildPlayerPayload(songID string, sts int) map[string]any {
+	payload := map[string]any{
+		"videoId":        songID,
+		"contentCheckOk": true,
+		"racyCheckOk":    true,
+	}
+	if sts > 0 {
+		payload["playbackContext"] = map[string]any{
+			"contentPlaybackContext": map[string]any{
+				"signatureTimestamp": sts,
+			},
+		}
+	}
+	return payload
+}
+
+func (c *Client) getStreamAuthedWebRemix(ctx context.Context, songID string, opts StreamOptions) (*Streams, error) {
+	playerURL, sts, err := c.streamSolver.PlayerMeta(ctx)
+	if err != nil {
+		return nil, err
+	}
+	webCtx := GetContextWebRemix(c.hl)
+	webCtx.ClientID = "67"
+	var resp playerResponse
+	if err := c.doInnerTube(ctx, "player", webCtx, buildPlayerPayload(songID, sts), true, &resp); err != nil {
+		return nil, err
+	}
+	if resp.PlayabilityStatus.Status == "OK" {
+		if err := resolveResponseChallenges(ctx, c.streamSolver, playerURL, &resp); err != nil {
+			return nil, err
+		}
+	}
+	return parsePlayerResponse(songID, &resp, opts)
+}
+
+func parseCipherParams(cipher string) (rawURL, sVal, sp string, ok bool) {
+	cqs, err := url.ParseQuery(cipher)
+	if err != nil {
+		return "", "", "", false
+	}
+	rawURL = cqs.Get("url")
+	sVal = cqs.Get("s")
+	sp = cqs.Get("sp")
+	if sp == "" {
+		sp = "sig"
+	}
+	return rawURL, sVal, sp, rawURL != "" && sVal != ""
+}
+
+func resolveResponseChallenges(ctx context.Context, solver StreamSolver, playerURL string, resp *playerResponse) error {
+	if solver == nil || playerURL == "" || resp == nil {
+		return nil
+	}
+	nSeen := make(map[string]struct{})
+	sigSeen := make(map[string]struct{})
+	collect := func(list []playerFormat) {
+		for _, f := range list {
+			rawURL := f.URL
+			if f.SignatureCipher != "" {
+				var sVal string
+				var ok bool
+				rawURL, sVal, _, ok = parseCipherParams(f.SignatureCipher)
+				if !ok {
+					continue
+				}
+				sigSeen[sVal] = struct{}{}
+			}
+			if rawURL == "" {
+				continue
+			}
+			u, err := url.Parse(rawURL)
+			if err != nil {
+				continue
+			}
+			if nVal := u.Query().Get("n"); nVal != "" {
+				nSeen[nVal] = struct{}{}
+			}
+		}
+	}
+	collect(resp.StreamingData.Formats)
+	collect(resp.StreamingData.AdaptiveFormats)
+
+	if len(nSeen) == 0 && len(sigSeen) == 0 {
+		return nil
+	}
+
+	nList := make([]string, 0, len(nSeen))
+	for k := range nSeen {
+		nList = append(nList, k)
+	}
+	sigList := make([]string, 0, len(sigSeen))
+	for k := range sigSeen {
+		sigList = append(sigList, k)
+	}
+
+	nSolved, sigSolved, err := solver.Solve(ctx, playerURL, nList, sigList)
+	if err != nil {
+		return fmt.Errorf("ytm: solve stream challenges: %w", err)
+	}
+
+	rewrite := func(list []playerFormat) {
+		for i := range list {
+			f := &list[i]
+			rawURL := f.URL
+			var sp, solvedSig string
+			isCipher := f.SignatureCipher != ""
+			if isCipher {
+				var sVal string
+				var ok bool
+				rawURL, sVal, sp, ok = parseCipherParams(f.SignatureCipher)
+				if !ok {
+					continue
+				}
+				solvedSig = sigSolved[sVal]
+				if solvedSig == "" {
+					continue
+				}
+			}
+			if rawURL == "" {
+				continue
+			}
+			u, err := url.Parse(rawURL)
+			if err != nil {
+				continue
+			}
+			q := u.Query()
+			changed := isCipher
+			if isCipher {
+				q.Set(sp, solvedSig)
+			}
+			if nVal := q.Get("n"); nVal != "" {
+				if solvedN := nSolved[nVal]; solvedN != "" {
+					q.Set("n", solvedN)
+					changed = true
+				}
+			}
+			if changed {
+				u.RawQuery = q.Encode()
+				f.URL = u.String()
+				f.SignatureCipher = ""
+			}
+		}
+	}
+	rewrite(resp.StreamingData.Formats)
+	rewrite(resp.StreamingData.AdaptiveFormats)
+	return nil
 }
 
 func parsePlayerResponse(songID string, resp *playerResponse, opts StreamOptions) (*Streams, error) {

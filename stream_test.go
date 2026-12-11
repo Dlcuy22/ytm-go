@@ -23,10 +23,13 @@ package ytm
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
+	"strings"
 	"testing"
 	"time"
 )
@@ -505,5 +508,187 @@ func TestGetStreamFallbackOnLoginRequired(t *testing.T) {
 	best, ok := streams.Best()
 	if !ok || best.URL != "https://example.com/audio.webm" {
 		t.Fatalf("best = %+v (ok=%v), want fallback audio URL", best, ok)
+	}
+}
+
+type stubStreamSolver struct {
+	playerURL string
+	sts       int
+	metaErr   error
+	solveErr  error
+	solveFn   func(playerURL string, n, sig []string) (map[string]string, map[string]string)
+	calls     int
+}
+
+func (s *stubStreamSolver) PlayerMeta(context.Context) (string, int, error) {
+	if s.metaErr != nil {
+		return "", 0, s.metaErr
+	}
+	return s.playerURL, s.sts, nil
+}
+
+func (s *stubStreamSolver) Solve(_ context.Context, playerURL string, n, sig []string) (map[string]string, map[string]string, error) {
+	s.calls++
+	if s.solveErr != nil {
+		return nil, nil, s.solveErr
+	}
+	nOut, sigOut := s.solveFn(playerURL, n, sig)
+	return nOut, sigOut, nil
+}
+
+func TestGetStreamAuthedWebRemixFallbackWithSolver(t *testing.T) {
+	var seenClients []string
+	var sawAuth bool
+	var gotSTS int
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		var req struct {
+			Context struct {
+				Client struct {
+					ClientName string `json:"clientName"`
+				} `json:"client"`
+			} `json:"context"`
+			PlaybackContext struct {
+				ContentPlaybackContext struct {
+					SignatureTimestamp int `json:"signatureTimestamp"`
+				} `json:"contentPlaybackContext"`
+			} `json:"playbackContext"`
+		}
+		_ = json.Unmarshal(body, &req)
+		cname := req.Context.Client.ClientName
+		seenClients = append(seenClients, cname)
+
+		w.Header().Set("Content-Type", "application/json")
+		if cname != "WEB_REMIX" {
+			_, _ = w.Write([]byte(`{
+				"playabilityStatus": {"status": "LOGIN_REQUIRED", "reason": "Sign in to confirm that you're not a bot"}
+			}`))
+			return
+		}
+		if r.Header.Get("Cookie") != "" && strings.HasPrefix(r.Header.Get("Authorization"), "SAPISIDHASH ") {
+			sawAuth = true
+		}
+		gotSTS = req.PlaybackContext.ContentPlaybackContext.SignatureTimestamp
+
+		resp := map[string]any{
+			"playabilityStatus": map[string]any{"status": "OK"},
+			"videoDetails": map[string]any{
+				"videoId": "k9N80zRaZ_Y", "title": "Track", "author": "Artist", "lengthSeconds": "129",
+			},
+			"streamingData": map[string]any{
+				"adaptiveFormats": []any{
+					map[string]any{
+						"itag":     251,
+						"url":      "https://example.com/videoplayback?itag=251&n=rawN1&expire=1800000000",
+						"mimeType": `audio/webm; codecs="opus"`,
+						"bitrate":  136000,
+					},
+					map[string]any{
+						"itag":            137,
+						"width":           1920,
+						"height":          1080,
+						"mimeType":        `video/mp4; codecs="avc1.640020"`,
+						"bitrate":         2000000,
+						"signatureCipher": "sp=sig&s=rawSig1&url=" + url.QueryEscape("https://example.com/videoplayback?itag=137&n=rawN1&expire=1800000000"),
+					},
+				},
+			},
+		}
+		_ = json.NewEncoder(w).Encode(resp)
+	}))
+	defer srv.Close()
+
+	auth, err := NewAuthFromCookieString("SAPISID=test_sapisid; SID=test_sid")
+	if err != nil {
+		t.Fatalf("NewAuthFromCookieString: %v", err)
+	}
+	solver := &stubStreamSolver{
+		playerURL: "https://www.youtube.com/s/player/b6fad11a/base.js",
+		sts:       20795,
+		solveFn: func(_ string, n, sig []string) (map[string]string, map[string]string) {
+			return map[string]string{"rawN1": "solvedN1"}, map[string]string{"rawSig1": "solvedSig1"}
+		},
+	}
+
+	client := NewClient()
+	client.apiURL = srv.URL + "/"
+	client.nonMusicURL = srv.URL + "/"
+	client.SetVisitorID("vis-test")
+	client.SetAuth(auth)
+	client.SetStreamSolver(solver)
+
+	streams, err := client.GetStreamWithOptions(context.Background(), "k9N80zRaZ_Y", StreamOptions{Video: true})
+	if err != nil {
+		t.Fatalf("GetStreamWithOptions failed: %v", err)
+	}
+	if !sawAuth {
+		t.Error("expected WEB_REMIX fallback to send Cookie and SAPISIDHASH Authorization")
+	}
+	if gotSTS != 20795 {
+		t.Errorf("sts = %d, want 20795", gotSTS)
+	}
+	if solver.calls != 1 {
+		t.Errorf("solver calls = %d, want 1", solver.calls)
+	}
+	if len(seenClients) != 4 || seenClients[3] != "WEB_REMIX" {
+		t.Errorf("unexpected client sequence: %v", seenClients)
+	}
+
+	bestAudio, ok := streams.Best()
+	if !ok {
+		t.Fatal("missing audio stream")
+	}
+	au, err := url.Parse(bestAudio.URL)
+	if err != nil || au.Query().Get("n") != "solvedN1" {
+		t.Errorf("audio URL n = %q (err=%v), want solvedN1", au.Query().Get("n"), err)
+	}
+
+	bestVideo, ok := streams.BestVideo()
+	if !ok {
+		t.Fatal("missing video stream")
+	}
+	vu, err := url.Parse(bestVideo.URL)
+	if err != nil || vu.Query().Get("n") != "solvedN1" || vu.Query().Get("sig") != "solvedSig1" {
+		t.Errorf("video URL = %q (err=%v), want n=solvedN1 and sig=solvedSig1", bestVideo.URL, err)
+	}
+}
+
+func TestGetStreamExplicitWebRemixAndSolverError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"playabilityStatus": {"status": "OK"},
+			"videoDetails": {"videoId": "PaHoRFBHZm0", "lengthSeconds": "129"},
+			"streamingData": {
+				"adaptiveFormats": [
+					{"itag": 251, "url": "https://example.com/videoplayback?itag=251&n=rawN2", "mimeType": "audio/webm; codecs=\"opus\""}
+				]
+			}
+		}`))
+	}))
+	defer srv.Close()
+
+	auth, err := NewAuthFromCookieString("SAPISID=test_sapisid")
+	if err != nil {
+		t.Fatalf("NewAuthFromCookieString: %v", err)
+	}
+	wantErr := errors.New("solver boom")
+	solver := &stubStreamSolver{
+		playerURL: "https://www.youtube.com/s/player/test/base.js",
+		sts:       20795,
+		solveErr:  wantErr,
+	}
+
+	client := NewClient()
+	client.apiURL = srv.URL + "/"
+	client.nonMusicURL = srv.URL + "/"
+	client.SetVisitorID("vis-test")
+	client.SetAuth(auth)
+	client.SetStreamSolver(solver)
+
+	_, err = client.GetStreamWithOptions(context.Background(), "PaHoRFBHZm0", StreamOptions{ClientName: "WEB_REMIX"})
+	if !errors.Is(err, wantErr) {
+		t.Fatalf("err = %v, want wrapped %v", err, wantErr)
 	}
 }

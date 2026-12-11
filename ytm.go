@@ -79,9 +79,10 @@ type Client struct {
 	nonMusicURL string
 	visitorID   string
 	auth        *AuthState
-	cache       *ItemCache
-	hl          string
-	logger      *slog.Logger
+	cache        *ItemCache
+	hl           string
+	logger       *slog.Logger
+	streamSolver StreamSolver
 
 	// lastAuthState is what the most recent response body said about the
 	// session. It is only meaningful for endpoints that echo the viewer state,
@@ -194,6 +195,13 @@ SetAuth configures the authentication state on the client.
 */
 func (c *Client) SetAuth(auth *AuthState) {
 	c.auth = auth
+}
+
+// SetStreamSolver installs the challenge solver used when stream playback
+// falls back to authenticated web clients that serve ciphered or n-challenged
+// URLs. Passing nil disables challenge solving.
+func (c *Client) SetStreamSolver(solver StreamSolver) {
+	c.streamSolver = solver
 }
 
 /*
