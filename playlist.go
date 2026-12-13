@@ -336,12 +336,18 @@ func parsePlaylistResponse(log *slog.Logger, playlistID string, parsed *Youtubei
 		playlist.Items = append(playlist.Items, songs...)
 
 		var continuationToken string
+		var tokenShelf *MusicShelfRenderer
 		if row.MusicPlaylistShelfRenderer != nil {
-			if len(row.MusicPlaylistShelfRenderer.Continuations) > 0 {
-				continuationToken = row.MusicPlaylistShelfRenderer.Continuations[0].GetToken()
+			tokenShelf = row.MusicPlaylistShelfRenderer
+		} else if row.MusicShelfRenderer != nil {
+			tokenShelf = row.MusicShelfRenderer
+		}
+		if tokenShelf != nil {
+			if len(tokenShelf.Continuations) > 0 {
+				continuationToken = tokenShelf.Continuations[0].GetToken()
 			}
 			if continuationToken == "" {
-				for _, data := range row.MusicPlaylistShelfRenderer.Contents {
+				for _, data := range tokenShelf.Contents {
 					if tok := data.toContinuationToken(); tok != "" {
 						continuationToken = tok
 						break

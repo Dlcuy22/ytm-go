@@ -52,10 +52,14 @@ func (c *Client) GetPlaylistContinuation(ctx context.Context, initial bool, toke
 	}
 
 	var resp YoutubeiBrowseResponse
+	// Match the first page: send the account cookie when signed in, because
+	// account-bound playlists such as Liked Music refuse or empty their
+	// continuation pages to anonymous callers. Public playlists still work
+	// without auth when the client has none.
 	err := c.doInnerTube(ctx, "browse", GetContextWebRemix(c.hl), map[string]any{
 		"ctoken":       token,
 		"continuation": token,
-	}, false, &resp)
+	}, c.auth != nil, &resp)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -92,8 +96,15 @@ func (c *Client) GetPlaylistContinuation(ctx context.Context, initial bool, toke
 		return items, cont, nil
 	}
 
-	if resp.ContinuationContents != nil && resp.ContinuationContents.MusicPlaylistShelfContinuation != nil {
-		shelf := resp.ContinuationContents.MusicPlaylistShelfContinuation
+	var contShelf *MusicShelfRenderer
+	if resp.ContinuationContents != nil {
+		contShelf = resp.ContinuationContents.MusicPlaylistShelfContinuation
+		if contShelf == nil {
+			contShelf = resp.ContinuationContents.MusicShelfContinuation
+		}
+	}
+	if contShelf != nil {
+		shelf := contShelf
 		var items []MediaItem
 		for _, item := range shelf.Contents {
 			if parsed, _ := item.ParseItem(c.hl); parsed != nil {
