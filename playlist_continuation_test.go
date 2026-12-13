@@ -74,3 +74,21 @@ func TestLoadPlaylistContinuationFromMusicShelf(t *testing.T) {
 		t.Fatalf("continuation: got %+v, want tok2", pl.Continuation)
 	}
 }
+
+// TestGetPlaylistContinuationTokenFromItem checks the shelf branch falls
+// back to a continuation item token when the shelf carries no continuations
+// list, the shape later Liked Music pages arrive in.
+func TestGetPlaylistContinuationTokenFromItem(t *testing.T) {
+	client, server := authedClient(t, func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `{"continuationContents":{"musicShelfContinuation":{"contents":[{"continuationItemRenderer":{"continuationEndpoint":{"continuationCommand":{"token":"tok-item"}}}}]}}}`)
+	})
+	defer server.Close()
+
+	_, cont, err := client.GetPlaylistContinuation(context.Background(), false, "tok2", 0)
+	if err != nil {
+		t.Fatalf("GetPlaylistContinuation: %v", err)
+	}
+	if cont == nil || cont.Token != "tok-item" {
+		t.Fatalf("continuation: got %+v, want tok-item", cont)
+	}
+}

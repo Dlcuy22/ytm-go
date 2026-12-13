@@ -118,16 +118,7 @@ func (c *Client) GetPlaylistContinuation(ctx context.Context, initial bool, toke
 			items = nil
 		}
 
-		var cont *BuiltInContinuation
-		if len(shelf.Continuations) > 0 {
-			if nextToken := shelf.Continuations[0].GetToken(); nextToken != "" {
-				cont = &BuiltInContinuation{
-					Token: nextToken,
-					Type:  ContinuationPlaylist,
-				}
-			}
-		}
-		return items, cont, nil
+		return items, shelfContinuation(shelf), nil
 	}
 
 	return nil, nil, nil

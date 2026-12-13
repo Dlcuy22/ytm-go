@@ -175,6 +175,13 @@ func shelfContinuation(shelf *MusicShelfRenderer) *BuiltInContinuation {
 			return &BuiltInContinuation{Token: token, Type: ContinuationPlaylist}
 		}
 	}
+	// Some shelves carry the paging token only as a trailing continuation
+	// item inside the contents, not in the shelf continuations list.
+	for i := range shelf.Contents {
+		if token := shelf.Contents[i].toContinuationToken(); token != "" {
+			return &BuiltInContinuation{Token: token, Type: ContinuationPlaylist}
+		}
+	}
 	return nil
 }
 
