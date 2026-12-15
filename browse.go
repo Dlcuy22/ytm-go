@@ -181,16 +181,18 @@ func (c *Client) processRows(shelves []YoutubeiShelf, hl string) []MediaItemLayo
 			}
 		}
 
-		if header == nil || header.Title == nil {
-			continue
-		}
-
-		titleText := header.Title.FirstText()
+		// Headerless shelves (e.g. Speed dial) are kept with an empty title
+		// and HasHeader=false; callers identify them structurally.
+		hasHeader := header != nil && header.Title != nil
+		titleText := ""
 		subtitleText := ""
-		if header.Subtitle != nil {
-			subtitleText = header.Subtitle.FirstText()
-		} else if header.Strapline != nil {
-			subtitleText = header.Strapline.FirstText()
+		if hasHeader {
+			titleText = header.Title.FirstText()
+			if header.Subtitle != nil {
+				subtitleText = header.Subtitle.FirstText()
+			} else if header.Strapline != nil {
+				subtitleText = header.Strapline.FirstText()
+			}
 		}
 
 		items := shelf.GetMediaItems(hl)
@@ -204,7 +206,7 @@ func (c *Client) processRows(shelves []YoutubeiShelf, hl string) []MediaItemLayo
 			}
 		}
 
-		if len(header.Title.Runs) > 0 && header.Title.Runs[0].NavigationEndpoint != nil && header.Title.Runs[0].NavigationEndpoint.BrowseEndpoint != nil {
+		if hasHeader && len(header.Title.Runs) > 0 && header.Title.Runs[0].NavigationEndpoint != nil && header.Title.Runs[0].NavigationEndpoint.BrowseEndpoint != nil {
 			be := header.Title.Runs[0].NavigationEndpoint.BrowseEndpoint
 			if strings.HasPrefix(be.BrowseID, "FEmusic_") {
 				viewMore = &PageRef{
@@ -214,16 +216,37 @@ func (c *Client) processRows(shelves []YoutubeiShelf, hl string) []MediaItemLayo
 		}
 
 		layoutType := LayoutTypeRow
-		if shelf.MusicCarouselShelfRenderer != nil && shelf.MusicCarouselShelfRenderer.NumItemsPerColumn != nil && *shelf.MusicCarouselShelfRenderer.NumItemsPerColumn > 1 {
-			layoutType = LayoutTypeGridAlt
+		numItemsPerColumn := 0
+		shelfID := ""
+		if shelf.MusicCarouselShelfRenderer != nil {
+			shelfID = shelf.MusicCarouselShelfRenderer.ShelfID
+			if shelf.MusicCarouselShelfRenderer.NumItemsPerColumn != nil {
+				numItemsPerColumn = int(*shelf.MusicCarouselShelfRenderer.NumItemsPerColumn)
+				if numItemsPerColumn > 1 {
+					layoutType = LayoutTypeGridAlt
+				}
+			}
+		} else if shelf.MusicShelfRenderer != nil {
+			shelfID = shelf.MusicShelfRenderer.ShelfID
+		} else if shelf.MusicPlaylistShelfRenderer != nil {
+			shelfID = shelf.MusicPlaylistShelfRenderer.ShelfID
+		}
+
+		browseID := ""
+		if viewMore != nil {
+			browseID = viewMore.BrowseID
 		}
 
 		layouts = append(layouts, MediaItemLayout{
-			Items:    items,
-			Title:    titleText,
-			Subtitle: subtitleText,
-			ViewMore: viewMore,
-			Type:     layoutType,
+			Items:             items,
+			Title:             titleText,
+			Subtitle:          subtitleText,
+			ViewMore:          viewMore,
+			Type:              layoutType,
+			NumItemsPerColumn: numItemsPerColumn,
+			ShelfID:           shelfID,
+			BrowseID:          browseID,
+			HasHeader:         hasHeader,
 		})
 	}
 	return layouts

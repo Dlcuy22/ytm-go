@@ -1046,6 +1046,7 @@ type MusicCarouselShelfRenderer struct {
 	Header            *Header                     `json:"header,omitempty"`
 	Contents          []YoutubeiShelfContentsItem `json:"contents"`
 	NumItemsPerColumn *FlexInt                    `json:"numItemsPerColumn,omitempty"`
+	ShelfID           string                      `json:"shelfId,omitempty"`
 }
 
 type MusicShelfRenderer struct {
@@ -1053,6 +1054,7 @@ type MusicShelfRenderer struct {
 	Contents       []YoutubeiShelfContentsItem `json:"contents,omitempty"`
 	Continuations  []Continuation              `json:"continuations,omitempty"`
 	BottomEndpoint *NavigationEndpoint         `json:"bottomEndpoint,omitempty"`
+	ShelfID        string                      `json:"shelfId,omitempty"`
 }
 
 // YoutubeiShelf represents visual groups of items.

@@ -35,6 +35,16 @@ type MediaItemLayout struct {
 	Subtitle string      `json:"subtitle,omitempty"`
 	ViewMore *PageRef    `json:"view_more,omitempty"`
 	Type     LayoutType  `json:"type,omitempty"`
+	// NumItemsPerColumn is the carousel column count when the server sent
+	// one (0 otherwise). GridAlt alone only says the count exceeds 1.
+	NumItemsPerColumn int `json:"num_items_per_column,omitempty"`
+	// ShelfID is the server shelf identifier when present.
+	ShelfID string `json:"shelf_id,omitempty"`
+	// BrowseID is the shelf browse endpoint when the shelf carries one.
+	BrowseID string `json:"browse_id,omitempty"`
+	// HasHeader reports whether the shelf carried a header title. Headerless
+	// shelves (e.g. Speed dial) are emitted with an empty Title.
+	HasHeader bool `json:"has_header"`
 }
 
 // FilterChip represents a tag/pill for filtering feeds.
