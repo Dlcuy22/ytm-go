@@ -26,6 +26,7 @@ const (
 	LayoutTypeList         LayoutType = "LIST"
 	LayoutTypeNumberedList LayoutType = "NUMBERED_LIST"
 	LayoutTypeCard         LayoutType = "CARD"
+	LayoutTypeGridCarousel LayoutType = "GRID_CAROUSEL"
 )
 
 // MediaItemLayout displays a generic list of media items.

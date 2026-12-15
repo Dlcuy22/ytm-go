@@ -773,6 +773,7 @@ type ContinuationItemRenderer struct {
 
 // YoutubeiShelfContentsItem holds the decoded row details inside shelves.
 type YoutubeiShelfContentsItem struct {
+	LockupViewModel                 *LockupViewModel                 `json:"lockupViewModel,omitempty"`
 	MusicTwoRowItemRenderer         *MusicTwoRowItemRenderer         `json:"musicTwoRowItemRenderer,omitempty"`
 	MusicResponsiveListItemRenderer *MusicResponsiveListItemRenderer `json:"musicResponsiveListItemRenderer,omitempty"`
 	MusicMultiRowListItemRenderer   *MusicMultiRowListItemRenderer   `json:"musicMultiRowListItemRenderer,omitempty"`
@@ -780,6 +781,9 @@ type YoutubeiShelfContentsItem struct {
 }
 
 func (i *YoutubeiShelfContentsItem) ParseItem(hl string) (MediaItem, string) {
+	if i.LockupViewModel != nil {
+		return i.LockupViewModel.toMediaItem(), ""
+	}
 	if i.MusicTwoRowItemRenderer != nil {
 		return i.MusicTwoRowItemRenderer.toMediaItem(), ""
 	}
@@ -1049,6 +1053,142 @@ type MusicCarouselShelfRenderer struct {
 	ShelfID           string                      `json:"shelfId,omitempty"`
 }
 
+// MusicGridCarouselShelfViewModel is the lockup-based grid carousel shelf
+// the web client uses for shelves like Speed dial.
+type MusicGridCarouselShelfViewModel struct {
+	Header   *MusicGridCarouselShelfHeader `json:"header,omitempty"`
+	Contents []YoutubeiShelfContentsItem   `json:"contents,omitempty"`
+}
+
+type MusicGridCarouselShelfHeader struct {
+	SectionHeaderViewModel *SectionHeaderViewModel `json:"sectionHeaderViewModel,omitempty"`
+}
+
+type SectionHeaderViewModel struct {
+	Headline *LockupTextViewModel `json:"headline,omitempty"`
+}
+
+// LockupTextViewModel is a plain-text lockup string (title/headline).
+type LockupTextViewModel struct {
+	Content string `json:"content,omitempty"`
+}
+
+// LockupViewModel is one lockup item (song, video, playlist, album) inside a
+// grid carousel shelf. Playback identity rides in the tap command's
+// innertubeCommand, not in a content id field.
+type LockupViewModel struct {
+	ContentImage    *LockupContentImage    `json:"contentImage,omitempty"`
+	Metadata        *LockupMetadata        `json:"metadata,omitempty"`
+	ContentType     string                 `json:"contentType,omitempty"`
+	RendererContext *LockupRendererContext `json:"rendererContext,omitempty"`
+}
+
+type LockupContentImage struct {
+	ThumbnailViewModel *ThumbnailViewModel `json:"thumbnailViewModel,omitempty"`
+}
+
+type ThumbnailViewModel struct {
+	Image *LockupImage `json:"image,omitempty"`
+}
+
+type LockupImage struct {
+	Sources []Thumbnail `json:"sources,omitempty"`
+}
+
+type LockupMetadata struct {
+	LockupMetadataViewModel *LockupMetadataViewModel `json:"lockupMetadataViewModel,omitempty"`
+}
+
+type LockupMetadataViewModel struct {
+	Title *LockupTextViewModel `json:"title,omitempty"`
+}
+
+type LockupRendererContext struct {
+	CommandContext *LockupCommandContext `json:"commandContext,omitempty"`
+}
+
+type LockupCommandContext struct {
+	OnTap *LockupOnTap `json:"onTap,omitempty"`
+}
+
+type LockupOnTap struct {
+	InnertubeCommand *NavigationEndpoint `json:"innertubeCommand,omitempty"`
+}
+
+func (l *LockupViewModel) tapEndpoint() *NavigationEndpoint {
+	if l == nil || l.RendererContext == nil || l.RendererContext.CommandContext == nil || l.RendererContext.CommandContext.OnTap == nil {
+		return nil
+	}
+	return l.RendererContext.CommandContext.OnTap.InnertubeCommand
+}
+
+func (l *LockupViewModel) title() string {
+	if l == nil || l.Metadata == nil || l.Metadata.LockupMetadataViewModel == nil || l.Metadata.LockupMetadataViewModel.Title == nil {
+		return ""
+	}
+	return l.Metadata.LockupMetadataViewModel.Title.Content
+}
+
+func (l *LockupViewModel) thumbnailProvider() *ThumbnailProvider {
+	if l == nil || l.ContentImage == nil || l.ContentImage.ThumbnailViewModel == nil || l.ContentImage.ThumbnailViewModel.Image == nil {
+		return nil
+	}
+	sources := l.ContentImage.ThumbnailViewModel.Image.Sources
+	if len(sources) == 0 {
+		return nil
+	}
+	return NewThumbnailProvider(sources)
+}
+
+func (l *LockupViewModel) toMediaItem() MediaItem {
+	if l == nil {
+		return nil
+	}
+	thumb := l.thumbnailProvider()
+	title := l.title()
+	ep := l.tapEndpoint()
+	if ep == nil {
+		return nil
+	}
+	if ep.WatchEndpoint != nil && ep.WatchEndpoint.VideoID != "" {
+		songType := SongTypeSong
+		if l.ContentImage != nil && l.ContentImage.ThumbnailViewModel != nil && l.ContentImage.ThumbnailViewModel.Image != nil && len(l.ContentImage.ThumbnailViewModel.Image.Sources) > 0 {
+			first := l.ContentImage.ThumbnailViewModel.Image.Sources[0]
+			if first.Height != first.Width {
+				songType = SongTypeVideo
+			}
+		}
+		return &Song{
+			ID:        CleanSongID(ep.WatchEndpoint.VideoID),
+			Name:      title,
+			Type:      songType,
+			Thumbnail: thumb,
+		}
+	}
+	if ep.WatchPlaylistEndpoint != nil && ep.WatchPlaylistEndpoint.PlaylistID != "" {
+		id := ep.WatchPlaylistEndpoint.PlaylistID
+		playlistType := PlaylistTypePlaylist
+		switch {
+		case strings.HasPrefix(id, "MPRE") || strings.HasPrefix(id, "OLAK5"):
+			playlistType = PlaylistTypeAlbum
+		case strings.HasPrefix(id, "RD"):
+			playlistType = PlaylistTypeRadio
+		}
+		return &Playlist{
+			ID:        id,
+			Name:      title,
+			Type:      playlistType,
+			Thumbnail: thumb,
+		}
+	}
+	if ep.BrowseEndpoint != nil && ep.BrowseEndpoint.BrowseID != "" {
+		if ep.BrowseEndpoint.GetMediaItemType() == "ARTIST" {
+			return &Artist{ID: ep.BrowseEndpoint.BrowseID, Name: title, Thumbnail: thumb}
+		}
+	}
+	return nil
+}
+
 type MusicShelfRenderer struct {
 	Title          *TextRuns                   `json:"title,omitempty"`
 	Contents       []YoutubeiShelfContentsItem `json:"contents,omitempty"`
@@ -1059,6 +1199,7 @@ type MusicShelfRenderer struct {
 
 // YoutubeiShelf represents visual groups of items.
 type YoutubeiShelf struct {
+	MusicGridCarouselShelfViewModel           *MusicGridCarouselShelfViewModel           `json:"musicGridCarouselShelfViewModel,omitempty"`
 	MusicShelfRenderer                        *MusicShelfRenderer                        `json:"musicShelfRenderer,omitempty"`
 	MusicCarouselShelfRenderer                *MusicCarouselShelfRenderer                `json:"musicCarouselShelfRenderer,omitempty"`
 	MusicDescriptionShelfRenderer             *MusicDescriptionShelfRenderer             `json:"musicDescriptionShelfRenderer,omitempty"`
@@ -1160,6 +1301,9 @@ func (s YoutubeiShelf) GetRenderer() any {
 	if s.MusicCardShelfRenderer != nil {
 		return s.MusicCardShelfRenderer
 	}
+	if s.MusicGridCarouselShelfViewModel != nil {
+		return s.MusicGridCarouselShelfViewModel
+	}
 	if s.GridRenderer != nil {
 		return s.GridRenderer
 	}
@@ -1214,6 +1358,12 @@ func (s YoutubeiShelf) GetMediaItems(hl string) []MediaItem {
 		}
 	} else if s.MusicPlaylistShelfRenderer != nil {
 		for _, item := range s.MusicPlaylistShelfRenderer.Contents {
+			if parsed, _ := item.ParseItem(hl); parsed != nil {
+				items = append(items, parsed)
+			}
+		}
+	} else if s.MusicGridCarouselShelfViewModel != nil {
+		for _, item := range s.MusicGridCarouselShelfViewModel.Contents {
 			if parsed, _ := item.ParseItem(hl); parsed != nil {
 				items = append(items, parsed)
 			}

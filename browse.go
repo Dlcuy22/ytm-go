@@ -169,7 +169,9 @@ func (c *Client) processRows(shelves []YoutubeiShelf, hl string) []MediaItemLayo
 		}
 
 		var header *HeaderRenderer
-		if shelf.MusicCarouselShelfRenderer != nil && shelf.MusicCarouselShelfRenderer.Header != nil {
+		if shelf.MusicGridCarouselShelfViewModel != nil && shelf.MusicGridCarouselShelfViewModel.Header != nil && shelf.MusicGridCarouselShelfViewModel.Header.SectionHeaderViewModel != nil && shelf.MusicGridCarouselShelfViewModel.Header.SectionHeaderViewModel.Headline != nil && shelf.MusicGridCarouselShelfViewModel.Header.SectionHeaderViewModel.Headline.Content != "" {
+			header = &HeaderRenderer{Title: &TextRuns{Runs: []TextRun{{Text: shelf.MusicGridCarouselShelfViewModel.Header.SectionHeaderViewModel.Headline.Content}}}}
+		} else if shelf.MusicCarouselShelfRenderer != nil && shelf.MusicCarouselShelfRenderer.Header != nil {
 			header = shelf.MusicCarouselShelfRenderer.Header.GetRenderer()
 		} else if shelf.MusicShelfRenderer != nil {
 			header = &HeaderRenderer{Title: shelf.MusicShelfRenderer.Title}
@@ -216,6 +218,9 @@ func (c *Client) processRows(shelves []YoutubeiShelf, hl string) []MediaItemLayo
 		}
 
 		layoutType := LayoutTypeRow
+		if shelf.MusicGridCarouselShelfViewModel != nil {
+			layoutType = LayoutTypeGridCarousel
+		}
 		numItemsPerColumn := 0
 		shelfID := ""
 		if shelf.MusicCarouselShelfRenderer != nil {
