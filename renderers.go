@@ -777,6 +777,7 @@ type YoutubeiShelfContentsItem struct {
 	MusicTwoRowItemRenderer         *MusicTwoRowItemRenderer         `json:"musicTwoRowItemRenderer,omitempty"`
 	MusicResponsiveListItemRenderer *MusicResponsiveListItemRenderer `json:"musicResponsiveListItemRenderer,omitempty"`
 	MusicMultiRowListItemRenderer   *MusicMultiRowListItemRenderer   `json:"musicMultiRowListItemRenderer,omitempty"`
+	MusicShelfRenderer              *MusicShelfRenderer              `json:"musicShelfRenderer,omitempty"`
 	ContinuationItemRenderer        *ContinuationItemRenderer        `json:"continuationItemRenderer,omitempty"`
 }
 
@@ -1867,6 +1868,19 @@ type TopLevelButton struct {
 type MenuItem struct {
 	MenuNavigationItemRenderer    *MenuNavigationItemRenderer    `json:"menuNavigationItemRenderer,omitempty"`
 	ToggleMenuServiceItemRenderer *ToggleMenuServiceItemRenderer `json:"toggleMenuServiceItemRenderer,omitempty"`
+	MenuServiceItemRenderer       *MenuServiceItemRenderer       `json:"menuServiceItemRenderer,omitempty"`
+}
+
+// MenuServiceItemRenderer is a plain menu action such as removing a history
+// entry. The icon names the action and the service endpoint carries its token.
+type MenuServiceItemRenderer struct {
+	Icon            *MenuIcon       `json:"icon,omitempty"`
+	ServiceEndpoint ServiceEndpoint `json:"serviceEndpoint,omitempty"`
+}
+
+// MenuIcon is the glyph identifier on a menu entry.
+type MenuIcon struct {
+	IconType string `json:"iconType"`
 }
 
 // ToggleMenuServiceItemRenderer is a menu entry that flips between two states,
@@ -1875,6 +1889,9 @@ type MenuItem struct {
 type ToggleMenuServiceItemRenderer struct {
 	DefaultText            TextRuns        `json:"defaultText"`
 	ToggledText            TextRuns        `json:"toggledText"`
+	Icon                   *MenuIcon       `json:"icon,omitempty"`
+	DefaultIcon            *MenuIcon       `json:"defaultIcon,omitempty"`
+	ToggledIcon            *MenuIcon       `json:"toggledIcon,omitempty"`
 	DefaultServiceEndpoint ServiceEndpoint `json:"defaultServiceEndpoint"`
 	ToggledServiceEndpoint ServiceEndpoint `json:"toggledServiceEndpoint"`
 	IsToggled              bool            `json:"isToggled,omitempty"`
